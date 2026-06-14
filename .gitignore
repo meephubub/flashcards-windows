@@ -8,4 +8,7 @@ dist
 ~
 .env
 src-tauri/binaries
+src-tauri/runtime
 src-tauri/target
+.venv
+models

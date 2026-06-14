@@ -32,12 +32,12 @@ import {
   Music,
 } from "lucide-react";
 import type { NoteEditorPayload } from "./AddNoteView";
-import { SpotifyPanel } from "./SpotifyPanel";
+import { VocalSepPanel } from "./VocalSepPanel";
 import { CalendarEvent, CalendarView } from "./CalendarView";
 import { MoodboardPanel } from "./MoodboardPanel";
 import { StudyView, type StudyCard } from "./StudyView";
 import { ThemeSettings } from "./ThemeSettings";
-import { CardProgressRow, FsrsStateJson, isCardDue } from "./lib/fsrs";
+import { CardProgressRow, FsrsStateJson, getNextDueDate, isCardDue } from "./lib/fsrs";
 import { invoke } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -159,7 +159,7 @@ type ViewMode =
   | "study"
   | "moodboard"
   | "add-note"
-  | "spotify";
+  | "vocal-sep";
 
 type PomodoroPhase = "work" | "short-break" | "long-break";
 
@@ -358,6 +358,19 @@ export function DecksActionSearchBar() {
     return map;
   }, [cardProgress]);
 
+  const studyDeckMeta = useMemo(() => {
+    if (!studyDeck) return undefined;
+    const deckCards = cardsForDeck(cards, studyDeck.id).filter(
+      (card) => !card.exclude_from_srs,
+    );
+    return {
+      totalCards: deckCards.length,
+      nextDue: getNextDueDate(
+        deckCards.map((card) => progressByCardId.get(String(card.id))),
+      ),
+    };
+  }, [studyDeck, cards, progressByCardId]);
+
   const refreshWorkspace = useCallback(async () => {
     if (!supabase) return;
     setSyncing(true);
@@ -401,7 +414,13 @@ export function DecksActionSearchBar() {
       ]);
 
       setDecks(deckRows);
-      setCards(cardRows);
+      setCards(
+        cardRows.map((card) => ({
+          ...card,
+          id: String(card.id),
+          deck_id: String(card.deck_id),
+        })),
+      );
       setCardProgress(progressRows);
       setNotes(noteRows);
       setTasks(taskRows);
@@ -445,39 +464,26 @@ export function DecksActionSearchBar() {
   }, [refreshWorkspace]);
 
   useEffect(() => {
-    // Tauri trigger-open event listener would go here
-    // In web environment, the component is always visible
-  }, [animateWindowSize]);
+    let unlisten: (() => void) | undefined;
 
-  useEffect(() => {
-    // Escape key handling - in web, we could close modals or reset state
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (mode === "tasks" && showAddTask) {
-        setShowAddTask(false);
-        event.preventDefault();
+    void (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlisten = await listen("trigger-open", () => {
+          setMode("palette");
+          setQuery("");
+          void animateWindowSize(680, 600);
+          requestAnimationFrame(() => inputRef.current?.focus());
+        });
+      } catch {
+        /* web */
       }
-    };
+    })();
 
-    // Ctrl+K to focus search bar
-    const handleCtrlK = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key === "k") {
-        event.preventDefault();
-        if (mode === "palette") {
-          inputRef.current?.focus();
-        } else if (mode === "deck") {
-          cardInputRef.current?.focus();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleEscape);
-    window.addEventListener("keydown", handleCtrlK);
     return () => {
-      window.removeEventListener("keydown", handleEscape);
-      window.removeEventListener("keydown", handleCtrlK);
+      unlisten?.();
     };
-  }, [mode, showAddTask]);
+  }, [animateWindowSize]);
 
   // Pomodoro tick
   useEffect(() => {
@@ -571,8 +577,8 @@ export function DecksActionSearchBar() {
     setMode("moodboard");
   }, []);
 
-  const openSpotify = useCallback(() => {
-    setMode("spotify");
+  const openVocalSep = useCallback(() => {
+    setMode("vocal-sep");
   }, []);
 
   const expandWindowLikeCalendar = useCallback(async () => {
@@ -619,9 +625,14 @@ export function DecksActionSearchBar() {
         updated_at: new Date().toISOString(),
       };
 
-      const { error } = payload.id
-        ? await supabase.from("notes").update(row).eq("id", payload.id)
-        : await supabase.from("notes").insert(row);
+      const { data, error } = payload.id
+        ? await supabase
+            .from("notes")
+            .update(row)
+            .eq("id", payload.id)
+            .select("id")
+            .single()
+        : await supabase.from("notes").insert(row).select("id").single();
 
       if (error) {
         clientLogger.error(`Note save error: ${error.message}`);
@@ -629,17 +640,9 @@ export function DecksActionSearchBar() {
       }
 
       await refreshWorkspace();
-      exitAddNote();
+      return data?.id ?? payload.id;
     },
-    [exitAddNote, refreshWorkspace, session],
-  );
-
-  const noteCategorySuggestions = useMemo(
-    () =>
-      Array.from(
-        new Set(notes.map((note) => note.category).filter(Boolean)),
-      ).sort((a, b) => a.localeCompare(b)),
-    [notes],
+    [refreshWorkspace, session],
   );
 
   const openCalendar = useCallback(async () => {
@@ -654,7 +657,7 @@ export function DecksActionSearchBar() {
         (card) => !card.exclude_from_srs,
       );
       const dueCards = deckCards.filter((card) =>
-        isCardDue(progressByCardId.get(card.id)),
+        isCardDue(progressByCardId.get(String(card.id))),
       );
       return shuffleCards(dueCards).map((card) => ({
         id: card.id,
@@ -793,7 +796,7 @@ export function DecksActionSearchBar() {
       mode === "theme" ||
       mode === "moodboard" ||
       mode === "add-note" ||
-      mode === "spotify"
+      mode === "vocal-sep"
     ) {
       /* size handled when opening those views */
     } else {
@@ -814,8 +817,8 @@ export function DecksActionSearchBar() {
       animateWindowSize(500, 550);
     } else if (mode === "moodboard") {
       animateWindowSize(480, 520);
-    } else if (mode === "spotify") {
-      animateWindowSize(450, 520);
+    } else if (mode === "vocal-sep") {
+      animateWindowSize(480, 580);
     } else if (mode !== "palette") return;
     const contentWidth = isNoteSearch ? 900 : isDeckSearch ? 780 : 680;
     const contentHeight = isNoteSearch ? 884 : isDeckSearch ? 720 : 600;
@@ -969,19 +972,86 @@ export function DecksActionSearchBar() {
     setQuery("");
   }, []);
 
-  // Escape → hide window when in pomodoro/calendar/spotify (study/palette/deck use their own handlers)
   useEffect(() => {
-    if (mode !== "pomodoro" && mode !== "calendar" && mode !== "spotify")
-      return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+    const handleGlobalKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      const isModK = (event.ctrlKey || event.metaKey) && key === "k";
+
+      if (isModK) {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (mode === "deck") {
+          cardInputRef.current?.focus();
+          return;
+        }
+
+        if (mode !== "palette") {
+          setMode("palette");
+          setQuery("");
+          void animateWindowSize(680, 600);
+        }
+
+        requestAnimationFrame(() => inputRef.current?.focus());
+        return;
+      }
+
+      if (event.key === "F12") {
+        event.preventDefault();
+        void invoke("open_devtools");
+        return;
+      }
+
+      if (event.key !== "Escape") return;
+
+      if (mode === "tasks" && showAddTask) {
+        setShowAddTask(false);
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+
+      if (mode === "add-note") {
+        event.preventDefault();
+        event.stopPropagation();
+        exitAddNote();
+        return;
+      }
+
+      if (mode === "pomodoro" || mode === "vocal-sep") {
+        event.preventDefault();
+        event.stopPropagation();
         void closeWindow();
-        e.preventDefault();
+        return;
+      }
+
+      if (mode === "palette") {
+        event.preventDefault();
+        event.stopPropagation();
+        void closeWindow();
+        return;
+      }
+
+      if (
+        mode === "deck" ||
+        mode === "study" ||
+        mode === "tasks" ||
+        mode === "theme" ||
+        mode === "moodboard" ||
+        mode === "calendar"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        setMode("palette");
+        setQuery("");
+        void animateWindowSize(680, 600);
+        requestAnimationFrame(() => inputRef.current?.focus());
       }
     };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [mode, closeWindow]);
+
+    document.addEventListener("keydown", handleGlobalKey, true);
+    return () => document.removeEventListener("keydown", handleGlobalKey, true);
+  }, [mode, showAddTask, closeWindow, exitAddNote, animateWindowSize]);
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
@@ -1298,11 +1368,11 @@ export function DecksActionSearchBar() {
         run: openPomodoro,
       },
       {
-        id: "spotify",
-        label: "Spotify Control",
+        id: "vocal-sep",
+        label: "Vocal Remover",
         section: "GO TO",
         icon: <Music size={16} />,
-        run: openSpotify,
+        run: openVocalSep,
       },
       {
         id: "sticky-note",
@@ -1595,17 +1665,17 @@ export function DecksActionSearchBar() {
 
   return (
     <main className={`app-shell${isAiMode ? " ai-glow" : ""}`}>
-      <AnimatePresence mode="wait">
-        {mode === "spotify" ? (
+      <AnimatePresence initial={false}>
+        {mode === "vocal-sep" ? (
           <motion.section
-            key="spotify"
-            className="panel spotify-hub-panel"
+            key="vocal-sep"
+            className="panel vocal-sep-hub-panel"
             initial={{ opacity: 0, scale: 0.97 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.97 }}
             transition={{ duration: 0.16 }}
           >
-            <SpotifyPanel onClose={() => setMode("palette")} />
+            <VocalSepPanel onClose={() => setMode("palette")} />
           </motion.section>
         ) : mode === "pomodoro" ? (
           <motion.section
@@ -1757,7 +1827,6 @@ export function DecksActionSearchBar() {
             >
               <AddNoteView
                 initialNote={editingNote}
-                categorySuggestions={noteCategorySuggestions}
                 onClose={exitAddNote}
                 onSave={saveNote}
               />
@@ -1786,6 +1855,7 @@ export function DecksActionSearchBar() {
             <StudyView
               deckName={studyDeck.name}
               cards={studyCards}
+              deckMeta={studyDeckMeta}
               progressByCardId={progressByCardId}
               onSaveProgress={saveCardProgress}
               onExit={exitStudy}
@@ -2188,7 +2258,7 @@ export function DecksActionSearchBar() {
           <motion.section
             key="palette"
             className="panel palette-panel"
-            initial={{ opacity: 0, x: -18, scale: 0.98 }}
+            initial={{ opacity: 1, x: 0, scale: 1 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
             exit={{ opacity: 0, x: 18, scale: 0.98 }}
             transition={{ duration: 0.16 }}
@@ -2254,7 +2324,7 @@ export function DecksActionSearchBar() {
                         : deckCards.filter(
                             (card) =>
                               !card.exclude_from_srs &&
-                              isCardDue(progressByCardId.get(card.id)),
+                              isCardDue(progressByCardId.get(String(card.id))),
                           ).length;
                       return (
                         <button

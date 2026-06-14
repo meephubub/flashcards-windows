@@ -1,0 +1,10 @@
+# Python deps for scripts/vocal-sep/export_bs_roformer_onnx.py
+torch>=2.1
+safetensors>=0.4
+bs-roformer>=0.4
+einops>=0.7
+onnx>=1.16
+onnxruntime>=1.18
+pyyaml>=6.0
+transformers>=4.44
+huggingface_hub>=0.24

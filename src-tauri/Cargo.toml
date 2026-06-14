@@ -9,9 +9,12 @@ edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+glob = "0.3"
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "devtools"] }
 tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
@@ -22,6 +25,15 @@ window-vibrancy = "0.7.1"
 tauri-plugin-updater = "2.0"
 tauri-plugin-process = "2.0"
 tauri-plugin-opener = "2"
+cpal = "0.15"
+ringbuf = "0.4"
+ort = { version = "2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "load-dynamic", "directml", "api-24"] }
+ndarray = { version = "0.17", features = ["std"] }
+realfft = "3"
+rustfft = "6"
+rubato = "0.15"
+serde_yaml = "0.9"
+dotenvy = "0.15"
 
 [features]
 default = ["custom-protocol"]

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, BookOpen } from "lucide-react";
+import { ArrowLeft, CheckCircle2 } from "lucide-react";
 import {
   KeyboardEvent as ReactKeyboardEvent,
   useCallback,
@@ -9,14 +9,16 @@ import {
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
+import remarkMaths from "remark-math";
 import { Card as FsrsCard, Rating } from "ts-fsrs";
 import {
   CardProgressRow,
   fsrsCardToState,
+  formatNextDueLabel,
   previewIntervals,
   progressToFsrsCard,
   reviewCard,
-  isCardDue,
 } from "./lib/fsrs";
 
 export type StudyCard = {
@@ -27,9 +29,15 @@ export type StudyCard = {
   back_img_url?: string | null;
 };
 
+type StudyDeckMeta = {
+  totalCards: number;
+  nextDue: Date | null;
+};
+
 type StudyViewProps = {
   deckName: string;
   cards: StudyCard[];
+  deckMeta?: StudyDeckMeta;
   progressByCardId: Map<string, CardProgressRow>;
   onSaveProgress: (
     cardId: string,
@@ -46,7 +54,9 @@ function Kbd({ children }: { children: React.ReactNode }) {
 function MarkdownContent({ children }: { children: string }) {
   return (
     <div className="study-markdown markdown-body">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks, remarkMaths]}>
+        {children}
+      </ReactMarkdown>
     </div>
   );
 }
@@ -54,6 +64,7 @@ function MarkdownContent({ children }: { children: string }) {
 export function StudyView({
   deckName,
   cards,
+  deckMeta,
   progressByCardId,
   onSaveProgress,
   onExit,
@@ -67,18 +78,17 @@ export function StudyView({
   const [fsrsByCard, setFsrsByCard] = useState(() => {
     const map = new Map<string, FsrsCard>();
     for (const card of cards) {
-      map.set(card.id, progressToFsrsCard(progressByCardId.get(card.id)));
+      map.set(
+        card.id,
+        progressToFsrsCard(progressByCardId.get(String(card.id))),
+      );
     }
     return map;
   });
 
-  const dueCards = useMemo(() => {
-    return cards.filter((card) => {
-      const prog = progressByCardId.get(card.id);
-      return isCardDue(prog);
-    });
-  }, [cards, progressByCardId]);
-  const activeQueue = phase === "review" ? reviewQueue : dueCards;
+  // Use the session snapshot (`cards`) for main-phase navigation. Re-filtering by
+  // due status during the session shrinks the queue and skips cards after each rating.
+  const activeQueue = phase === "review" ? reviewQueue : cards;
   const currentCard = activeQueue[index] ?? null;
 
   const intervals = useMemo(() => {
@@ -181,17 +191,13 @@ export function StudyView({
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (phase === "done") {
-        if (event.key === "Escape") onExit();
-        return;
-      }
-      if (!currentCard) return;
-
       if (event.key === "Escape") {
         event.preventDefault();
         onExit();
         return;
       }
+
+      if (phase === "done" || cards.length === 0 || !currentCard) return;
 
       if (!revealed) {
         if (event.key === " " || event.key === "Enter") {
@@ -212,7 +218,15 @@ export function StudyView({
 
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [currentCard, onExit, persistRating, phase, reveal, revealed]);
+  }, [
+    cards.length,
+    currentCard,
+    onExit,
+    persistRating,
+    phase,
+    reveal,
+    revealed,
+  ]);
 
   const handleStudyKey = (event: ReactKeyboardEvent) => {
     if (event.key === "Escape") {
@@ -224,19 +238,42 @@ export function StudyView({
   const progressLabel =
     phase === "review"
       ? `${reviewQueue.length - index} left`
-      : `${dueCards.length - index} left`;
+      : `${cards.length - index} left`;
 
-  // If there are no due cards, show empty state
-  if (dueCards.length === 0) {
+  if (cards.length === 0) {
+    const totalCards = deckMeta?.totalCards ?? 0;
+    const nextDueLabel = deckMeta?.nextDue
+      ? formatNextDueLabel(deckMeta.nextDue)
+      : null;
+
     return (
-      <div className="study-view" onKeyDown={handleStudyKey}>
+      <div className="study-view study-view--empty" onKeyDown={handleStudyKey}>
+        <header className="study-header">
+          <span className="study-deck-name">{deckName}</span>
+        </header>
+
         <div className="study-empty">
-          <BookOpen size={32} strokeWidth={1.5} />
-          <p>No cards due in this deck.</p>
+          <div className="study-empty-icon">
+            <CheckCircle2 size={36} strokeWidth={1.5} />
+          </div>
+          <p className="study-empty-title">All caught up</p>
+          <p className="study-empty-sub">
+            {totalCards > 0
+              ? `No cards due right now in this deck (${totalCards} total).`
+              : "This deck has no cards yet."}
+          </p>
+          {nextDueLabel && (
+            <p className="study-empty-next">Next review {nextDueLabel}</p>
+          )}
           <button type="button" className="study-show-btn" onClick={onExit}>
-            Back
+            Back to decks
           </button>
         </div>
+
+        <footer className="study-footer">
+          <Kbd>esc</Kbd>
+          <span>Back</span>
+        </footer>
       </div>
     );
   }

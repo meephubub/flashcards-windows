@@ -1,20 +1,11 @@
-import {
-  BlockTypeSelect,
-  BoldItalicUnderlineToggles,
-  CreateLink,
-  headingsPlugin,
-  linkDialogPlugin,
-  linkPlugin,
-  listsPlugin,
-  markdownShortcutPlugin,
-  MDXEditor,
-  quotePlugin,
-  ListsToggle,
-  Separator,
-  toolbarPlugin,
-  UndoRedo,
-} from "@mdxeditor/editor";
-import "@mdxeditor/editor/style.css";
+import { MarkdownPlugin } from "@platejs/markdown";
+import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { Plate, usePlateEditor } from "platejs/react";
+import { useCallback } from "react";
+import { Toaster } from "sonner";
+
+import { NoteEditorKit } from "@/components/editor/plugins/note-editor-kit";
+import { Editor, EditorContainer } from "@/components/ui/editor";
 
 type NoteMdEditorImplProps = {
   markdown: string;
@@ -22,41 +13,52 @@ type NoteMdEditorImplProps = {
   editorKey: string;
 };
 
+function normalizeNoteMarkdown(markdown: string): string {
+  const trimmed = markdown.trim();
+  return trimmed || "# \n\n";
+}
+
 export function NoteMdEditorImpl({
   markdown,
   onChange,
   editorKey,
 }: NoteMdEditorImplProps) {
+  const editor = usePlateEditor(
+    {
+      id: editorKey,
+      plugins: NoteEditorKit,
+      value: (plateEditor) => {
+        try {
+          return plateEditor
+            .getApi(MarkdownPlugin)
+            .markdown.deserialize(normalizeNoteMarkdown(markdown));
+        } catch {
+          return [{ type: "h1", children: [{ text: "" }] }];
+        }
+      },
+    },
+    [editorKey],
+  );
+
+  const handleChange = useCallback(() => {
+    const next = editor.getApi(MarkdownPlugin).markdown.serialize();
+    onChange(next);
+  }, [editor, onChange]);
+
   return (
-    <div className="note-mdx-editor-root">
-      <MDXEditor
-        key={editorKey}
-        markdown={markdown}
-        onChange={onChange}
-        contentEditableClassName="note-mdx-editable"
-        plugins={[
-          headingsPlugin(),
-          listsPlugin(),
-          quotePlugin(),
-          markdownShortcutPlugin(),
-          linkPlugin(),
-          linkDialogPlugin(),
-          toolbarPlugin({
-            toolbarContents: () => (
-              <>
-                <UndoRedo />
-                <Separator />
-                <BoldItalicUnderlineToggles />
-                <Separator />
-                <BlockTypeSelect />
-                <ListsToggle />
-                <Separator />
-                <CreateLink />
-              </>
-            ),
-          }),
-        ]}
-      />
-    </div>
+    <TooltipPrimitive.Provider delayDuration={200}>
+      <div className="note-plate-editor-root">
+        <Plate editor={editor} onChange={handleChange}>
+          <EditorContainer className="note-plate-editor-container">
+            <Editor
+              variant="none"
+              className="note-plate-editor"
+              autoFocus
+            />
+          </EditorContainer>
+        </Plate>
+        <Toaster position="bottom-right" richColors closeButton />
+      </div>
+    </TooltipPrimitive.Provider>
   );
 }

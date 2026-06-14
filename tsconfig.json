@@ -14,8 +14,12 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./*"],
+    },
   },
-  "include": ["src"],
-  "references": []
+  "include": ["src", "components", "lib", "hooks"],
+  "references": [],
 }

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod link_preview;
+mod vocal_sep;
 
 use link_preview::{fetch_link_preview as scrape_link_preview, normalize_http_url, LinkPreview};
 use serde::Serialize;
@@ -15,6 +16,7 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_shell::ShellExt;
+use tauri_plugin_opener::OpenerExt;
 #[cfg(target_os = "windows")]
 use window_vibrancy::apply_acrylic;
 #[cfg(target_os = "macos")]
@@ -341,10 +343,15 @@ async fn fetch_link_preview(url: String) -> Result<LinkPreview, String> {
 }
 
 #[tauri::command]
+fn open_devtools(window: tauri::WebviewWindow) {
+    window.open_devtools();
+}
+
+#[tauri::command]
 async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let normalized = normalize_http_url(&url)?;
-    app.shell()
-        .open(normalized, None)
+    app.opener()
+        .open_url(&normalized, None::<&str>)
         .map_err(|e| e.to_string())
 }
 
@@ -387,11 +394,92 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+fn load_project_dotenv() {
+    let _ = dotenvy::dotenv();
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let _ = dotenvy::from_path(manifest.join("../.env"));
+
+    // Fallback compile-time injection for production builds:
+    if std::env::var("VITE_SUPABASE_URL").is_err() {
+        if let Some(val) = option_env!("VITE_SUPABASE_URL") {
+            std::env::set_var("VITE_SUPABASE_URL", val);
+        }
+    }
+    if std::env::var("VITE_SUPABASE_ANON_KEY").is_err() {
+        if let Some(val) = option_env!("VITE_SUPABASE_ANON_KEY") {
+            std::env::set_var("VITE_SUPABASE_ANON_KEY", val);
+        }
+    }
+    if std::env::var("GROQ_API_KEY").is_err() {
+        if let Some(val) = option_env!("GROQ_API_KEY") {
+            std::env::set_var("GROQ_API_KEY", val);
+        }
+    }
+    if std::env::var("VITE_GROQ_KEY").is_err() {
+        if let Some(val) = option_env!("VITE_GROQ_KEY") {
+            std::env::set_var("VITE_GROQ_KEY", val);
+        }
+    }
+    if std::env::var("VITE_BETTERSTACK_SOURCE_TOKEN").is_err() {
+        if let Some(val) = option_env!("VITE_BETTERSTACK_SOURCE_TOKEN") {
+            std::env::set_var("VITE_BETTERSTACK_SOURCE_TOKEN", val);
+        }
+    }
+    if std::env::var("VITE_BETTERSTACK_SOURCE_ID").is_err() {
+        if let Some(val) = option_env!("VITE_BETTERSTACK_SOURCE_ID") {
+            std::env::set_var("VITE_BETTERSTACK_SOURCE_ID", val);
+        }
+    }
+    if std::env::var("GROQ_MODEL").is_err() {
+        if let Some(val) = option_env!("GROQ_MODEL") {
+            std::env::set_var("GROQ_MODEL", val);
+        }
+    }
+    if std::env::var("VITE_SPOTIFY_CLIENT_ID").is_err() {
+        if let Some(val) = option_env!("VITE_SPOTIFY_CLIENT_ID") {
+            std::env::set_var("VITE_SPOTIFY_CLIENT_ID", val);
+        }
+    }
+    if std::env::var("VITE_SPOTIFY_REDIRECT_URI").is_err() {
+        if let Some(val) = option_env!("VITE_SPOTIFY_REDIRECT_URI") {
+            std::env::set_var("VITE_SPOTIFY_REDIRECT_URI", val);
+        }
+    }
+    if std::env::var("VITE_VOCAL_SEP_MODEL_PATH").is_err() {
+        if let Some(val) = option_env!("VITE_VOCAL_SEP_MODEL_PATH") {
+            std::env::set_var("VITE_VOCAL_SEP_MODEL_PATH", val);
+        }
+    }
+    if std::env::var("VITE_VOCAL_SEP_CONFIG_PATH").is_err() {
+        if let Some(val) = option_env!("VITE_VOCAL_SEP_CONFIG_PATH") {
+            std::env::set_var("VITE_VOCAL_SEP_CONFIG_PATH", val);
+        }
+    }
+    if std::env::var("VOCAL_SEP_ACCELERATOR").is_err() {
+        if let Some(val) = option_env!("VOCAL_SEP_ACCELERATOR") {
+            std::env::set_var("VOCAL_SEP_ACCELERATOR", val);
+        }
+    }
+    if std::env::var("VOCAL_SEP_MODEL_PATH").is_err() {
+        if let Some(val) = option_env!("VOCAL_SEP_MODEL_PATH") {
+            std::env::set_var("VOCAL_SEP_MODEL_PATH", val);
+        }
+    }
+    if std::env::var("VOCAL_SEP_CONFIG_PATH").is_err() {
+        if let Some(val) = option_env!("VOCAL_SEP_CONFIG_PATH") {
+            std::env::set_var("VOCAL_SEP_CONFIG_PATH", val);
+        }
+    }
+}
+
 fn main() {
+    load_project_dotenv();
     tauri::Builder::default()
         .manage(SidecarState(std::sync::Mutex::new(None)))
         .manage(MoodboardImageState::default())
+        .manage(vocal_sep::VocalSepState::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -458,14 +546,34 @@ fn main() {
             }
 
             let ctrl_k = Shortcut::new(Some(Modifiers::CONTROL), Code::KeyK);
-            app.global_shortcut().register(ctrl_k).unwrap();
+            if let Err(e) = app.global_shortcut().register(ctrl_k) {
+                eprintln!("Failed to register Ctrl+K shortcut: {e}");
+            }
+            // F12 / devtools: already enabled via "devtools": true in tauri.conf.json.
+            // Use right-click → Inspect or Ctrl+Shift+I inside the webview.
 
             if let Ok(app_data_dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&app_data_dir);
                 let app_data_str = app_data_dir.to_string_lossy().to_string();
 
                 if let Ok(sidecar_command) = app.shell().sidecar("ai-sidecar") {
-                    let sidecar_command = sidecar_command.env("APP_DATA_DIR", &app_data_str);
+                    let mut sidecar_command = sidecar_command.env("APP_DATA_DIR", app_data_str.clone());
+                    
+                    // Explicitly pass critical environment variables to the sidecar process command
+                    for key in &[
+                        "GROQ_API_KEY",
+                        "VITE_GROQ_KEY",
+                        "VITE_BETTERSTACK_SOURCE_TOKEN",
+                        "VITE_BETTERSTACK_SOURCE_ID",
+                        "GROQ_MODEL",
+                        "VITE_SUPABASE_URL",
+                        "VITE_SUPABASE_ANON_KEY",
+                    ] {
+                        if let Ok(val) = std::env::var(key) {
+                            sidecar_command = sidecar_command.env(key, val);
+                        }
+                    }
+
                     if let Ok((_rx, child)) = sidecar_command.spawn() {
                         let state = app.state::<SidecarState>();
                         *state.0.lock().unwrap() = Some(child);
@@ -484,8 +592,14 @@ fn main() {
             init_moodboard_image_tile,
             fetch_link_preview,
             open_external_url,
+            open_devtools,
             close_moodboard_tile,
-            close_all_moodboard_tiles
+            close_all_moodboard_tiles,
+            vocal_sep::vocal_sep_list_devices,
+            vocal_sep::vocal_sep_get_status,
+            vocal_sep::vocal_sep_set_mix,
+            vocal_sep::vocal_sep_start,
+            vocal_sep::vocal_sep_stop
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
