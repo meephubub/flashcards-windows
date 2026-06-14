@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod focus_mode;
 mod link_preview;
 mod vocal_sep;
 
@@ -477,6 +478,7 @@ fn main() {
     tauri::Builder::default()
         .manage(SidecarState(std::sync::Mutex::new(None)))
         .manage(MoodboardImageState::default())
+        .manage(focus_mode::FocusModeState::default())
         .manage(vocal_sep::VocalSepState::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
@@ -485,6 +487,27 @@ fn main() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
                     if event.state == ShortcutState::Pressed {
+                        if shortcut.matches(Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyF) {
+                            let state = app.state::<focus_mode::FocusModeState>();
+                            let status = {
+                                let mut guard = state.0.lock().unwrap();
+                                if guard.active || guard.cooldown_ends_at.is_some() {
+                                    focus_mode::request_stop_focus_mode(app, &mut guard).ok()
+                                } else {
+                                    focus_mode::start_focus_mode(app, &mut guard).ok()
+                                }
+                            };
+
+                            if let Some(status) = status {
+                                if let Some(window) = app.get_webview_window("main") {
+                                    let _ = window.show();
+                                    let _ = window.unminimize();
+                                    let _ = window.set_focus();
+                                    let _ = window.emit("focus-mode-updated", status);
+                                }
+                            }
+                        }
+
                         if shortcut.matches(Modifiers::CONTROL, Code::KeyK) {
                             if let Some(window) = app.get_webview_window("main") {
                                 let is_visible = window.is_visible().unwrap_or(false);
@@ -545,9 +568,18 @@ fn main() {
                 let _ = apply_vibrancy(&window, NSVisualEffectMaterial::Sidebar, None, None);
             }
 
+            let focus_state = app.state::<focus_mode::FocusModeState>();
+            focus_mode::load_focus_state(app.handle(), &focus_state);
+            focus_mode::spawn_watcher((*focus_state).clone(), app.handle().clone());
+
             let ctrl_k = Shortcut::new(Some(Modifiers::CONTROL), Code::KeyK);
             if let Err(e) = app.global_shortcut().register(ctrl_k) {
                 eprintln!("Failed to register Ctrl+K shortcut: {e}");
+            }
+
+            let ctrl_shift_f = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyF);
+            if let Err(e) = app.global_shortcut().register(ctrl_shift_f) {
+                eprintln!("Failed to register Ctrl+Shift+F shortcut: {e}");
             }
             // F12 / devtools: already enabled via "devtools": true in tauri.conf.json.
             // Use right-click → Inspect or Ctrl+Shift+I inside the webview.
@@ -595,6 +627,14 @@ fn main() {
             open_devtools,
             close_moodboard_tile,
             close_all_moodboard_tiles,
+            focus_mode::focus_get_status,
+            focus_mode::focus_set_apps,
+            focus_mode::focus_add_app,
+            focus_mode::focus_remove_app,
+            focus_mode::focus_start,
+            focus_mode::focus_stop_request,
+            focus_mode::focus_unblock_apps,
+            focus_mode::focus_list_running_apps,
             vocal_sep::vocal_sep_list_devices,
             vocal_sep::vocal_sep_get_status,
             vocal_sep::vocal_sep_set_mix,

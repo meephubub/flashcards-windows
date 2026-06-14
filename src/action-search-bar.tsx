@@ -24,6 +24,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Shield,
   SkipForward,
   StickyNote,
   Tag,
@@ -37,6 +38,7 @@ import { CalendarEvent, CalendarView } from "./CalendarView";
 import { MoodboardPanel } from "./MoodboardPanel";
 import { StudyView, type StudyCard } from "./StudyView";
 import { ThemeSettings } from "./ThemeSettings";
+import { FocusModePanel } from "./FocusModePanel";
 import { CardProgressRow, FsrsStateJson, getNextDueDate, isCardDue } from "./lib/fsrs";
 import { invoke } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
@@ -155,6 +157,7 @@ type ViewMode =
   | "tasks"
   | "calendar"
   | "pomodoro"
+  | "focus"
   | "theme"
   | "study"
   | "moodboard"
@@ -573,14 +576,6 @@ export function DecksActionSearchBar() {
     setMode("theme");
   }, []);
 
-  const openMoodboard = useCallback(() => {
-    setMode("moodboard");
-  }, []);
-
-  const openVocalSep = useCallback(() => {
-    setMode("vocal-sep");
-  }, []);
-
   const expandWindowLikeCalendar = useCallback(async () => {
     try {
       const size = await invoke<{ width: number; height: number }>(
@@ -592,6 +587,19 @@ export function DecksActionSearchBar() {
       animateWindowSize(1200, 860);
     }
   }, [animateWindowSize]);
+
+  const openFocusMode = useCallback(async () => {
+    await expandWindowLikeCalendar();
+    setMode("focus");
+  }, [expandWindowLikeCalendar]);
+
+  const openMoodboard = useCallback(() => {
+    setMode("moodboard");
+  }, []);
+
+  const openVocalSep = useCallback(() => {
+    setMode("vocal-sep");
+  }, []);
 
   const exitAddNote = useCallback(() => {
     setEditingNote(null);
@@ -799,6 +807,8 @@ export function DecksActionSearchBar() {
       mode === "vocal-sep"
     ) {
       /* size handled when opening those views */
+    } else if (mode === "focus") {
+      /* size handled in openFocusMode */
     } else {
       setTimeout(() => cardInputRef.current?.focus(), 20);
       animateWindowSize(960, 720);
@@ -819,6 +829,9 @@ export function DecksActionSearchBar() {
       animateWindowSize(480, 520);
     } else if (mode === "vocal-sep") {
       animateWindowSize(480, 580);
+    } else if (mode === "focus") {
+      // Size handled in openFocusMode
+      return;
     } else if (mode !== "palette") return;
     const contentWidth = isNoteSearch ? 900 : isDeckSearch ? 780 : 680;
     const contentHeight = isNoteSearch ? 884 : isDeckSearch ? 720 : 600;
@@ -1022,6 +1035,16 @@ export function DecksActionSearchBar() {
         event.preventDefault();
         event.stopPropagation();
         void closeWindow();
+        return;
+      }
+
+      if (mode === "focus") {
+        event.preventDefault();
+        event.stopPropagation();
+        setMode("palette");
+        setQuery("");
+        void animateWindowSize(680, 600);
+        requestAnimationFrame(() => inputRef.current?.focus());
         return;
       }
 
@@ -1368,6 +1391,13 @@ export function DecksActionSearchBar() {
         run: openPomodoro,
       },
       {
+        id: "focus",
+        label: "Focus Mode",
+        section: "CONTROL",
+        icon: <Shield size={16} />,
+        run: () => void openFocusMode(),
+      },
+      {
         id: "vocal-sep",
         label: "Vocal Remover",
         section: "GO TO",
@@ -1489,6 +1519,7 @@ export function DecksActionSearchBar() {
     openTasks,
     openCalendar,
     openPomodoro,
+    openFocusMode,
     openStickyNote,
     openTheme,
     openMoodboard,
@@ -1664,7 +1695,7 @@ export function DecksActionSearchBar() {
   }
 
   return (
-    <main className={`app-shell${isAiMode ? " ai-glow" : ""}`}>
+    <main className={`app-shell${isAiMode ? " ai-glow" : ""}${mode === "focus" ? " focus-mode-shell" : ""}`}>
       <AnimatePresence initial={false}>
         {mode === "vocal-sep" ? (
           <motion.section
@@ -1796,6 +1827,17 @@ export function DecksActionSearchBar() {
                 Home
               </button>
             </footer>
+          </motion.section>
+        ) : mode === "focus" ? (
+          <motion.section
+            key="focus"
+            className="panel focus-panel"
+            initial={{ opacity: 0, scale: 0.97 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.97 }}
+            transition={{ duration: 0.16 }}
+          >
+            <FocusModePanel onClose={() => setMode("palette")} />
           </motion.section>
         ) : mode === "theme" ? (
           <motion.section

@@ -1184,6 +1184,7 @@ dependencies = [
  "tauri-plugin-updater",
  "ureq",
  "url",
+ "winapi",
  "window-vibrancy 0.7.1",
  "zip 2.4.2",
 ]

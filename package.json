@@ -1,7 +1,7 @@
 {
   "name": "flashcards-windows",
   "private": true,
-  "version": "0.16.0",
+  "version": "0.17.0",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n ai,tauri -c cyan,white \"bun run server/ai-sidecar.mjs\" \"tauri dev\"",

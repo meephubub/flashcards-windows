@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Flashcards",
-  "version": "0.15.0",
+  "version": "0.17.0",
   "identifier": "com.flashcards.app",
   "build": {
     "beforeDevCommand": "pnpm run dev:web",
@@ -24,21 +24,30 @@
         "alwaysOnTop": true,
         "hiddenTitle": true,
         "windowEffects": {
-          "effects": ["acrylic"],
+          "effects": [
+            "acrylic"
+          ],
           "state": "active"
         }
       }
     ],
     "security": {
-      "csp": "default-src 'self' tauri: http://127.0.0.1:8788; connect-src 'self' tauri: http://127.0.0.1:8788 http://ipc.localhost https://*.supabase.co wss://*.supabase.co https://api.github.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:"      "capabilities": ["default"]
+      "csp": "default-src 'self' tauri: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; connect-src 'self' tauri: http://127.0.0.1:* http://localhost:* https://api.groq.com https://api-v2.voicemonkey.io http://ipc.localhost https://*.betterstack.com https://*.supabase.co wss://*.supabase.co https://api.github.com; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https: http://127.0.0.1:* http://localhost:*;",
+      "capabilities": [
+        "default"
+      ]
     }
   },
   "bundle": {
     "active": true,
     "targets": "nsis",
-    "icon": ["icons/icon.ico"],
+    "icon": [
+      "icons/icon.ico"
+    ],
     "createUpdaterArtifacts": true,
-    "externalBin": ["binaries/ai-sidecar"],
+    "externalBin": [
+      "binaries/ai-sidecar"
+    ],
     "resources": {
       "runtime/onnxruntime.dll": "onnxruntime.dll",
       "runtime/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll",
