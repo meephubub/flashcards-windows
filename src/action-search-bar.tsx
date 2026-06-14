@@ -24,6 +24,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Shield,
   SkipForward,
   StickyNote,
   Tag,
@@ -31,6 +32,7 @@ import {
   X,
   Music,
 } from "lucide-react";
+import { FocusMode } from "./FocusMode";
 import type { NoteEditorPayload } from "./AddNoteView";
 import { VocalSepPanel } from "./VocalSepPanel";
 import { CalendarEvent, CalendarView } from "./CalendarView";
@@ -159,7 +161,8 @@ type ViewMode =
   | "study"
   | "moodboard"
   | "add-note"
-  | "vocal-sep";
+  | "vocal-sep"
+  | "focus";
 
 type PomodoroPhase = "work" | "short-break" | "long-break";
 
@@ -581,6 +584,11 @@ export function DecksActionSearchBar() {
     setMode("vocal-sep");
   }, []);
 
+  const openFocus = useCallback(async () => {
+    animateWindowSize(540, 580);
+    setMode("focus");
+  }, [animateWindowSize]);
+
   const expandWindowLikeCalendar = useCallback(async () => {
     try {
       const size = await invoke<{ width: number; height: number }>(
@@ -789,6 +797,8 @@ export function DecksActionSearchBar() {
       setTimeout(() => inputRef.current?.focus(), 20);
     } else if (mode === "tasks") {
       animateWindowSize(780, 720);
+    } else if (mode === "focus") {
+      animateWindowSize(540, 580);
     } else if (
       mode === "calendar" ||
       mode === "study" ||
@@ -1373,6 +1383,13 @@ export function DecksActionSearchBar() {
         section: "GO TO",
         icon: <Music size={16} />,
         run: openVocalSep,
+      },
+      {
+        id: "focus",
+        label: "Focus Mode",
+        section: "GO TO",
+        icon: <Shield size={16} />,
+        run: () => void openFocus(),
       },
       {
         id: "sticky-note",
