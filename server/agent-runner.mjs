@@ -88,6 +88,7 @@ export async function runStudyAgent({ dataDir, modelId, threadId, context, promp
   ].join("\n");
 
   const model = createLocalModel(modelId);
+  // Pass the full context (including userId for semanticSearch tool) to createTools.
   const tools = createTools(context);
 
   const fullPrompt = `${contextBlock}\n\nUser request:\n${prompt}`;

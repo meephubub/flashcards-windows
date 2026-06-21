@@ -11,6 +11,11 @@ import {
   stopLitertServer,
 } from "./litert-runtime.mjs";
 import { Logtail } from "@logtail/node";
+import { embedText, warmupEmbedPipeline } from "./embed.mjs";
+import {
+  upsertEmbedding,
+  searchEmbeddings,
+} from "./vector-search.mjs";
 
 loadLocalEnv();
 
@@ -34,6 +39,10 @@ if (!litertStart.ok) {
     `[ai-sidecar] LiteRT-LM ready (${litertStart.alreadyRunning ? "external" : "spawned"})`,
   );
 }
+
+// Start warming up the BGE embedding model in the background.
+// It caches to disk after first download so subsequent starts are fast.
+warmupEmbedPipeline();
 
 const DEFAULT_THREAD_ID = "flashcards-default-thread";
 const DEFAULT_RESOURCE_ID = "flashcards-local-user";
@@ -90,6 +99,160 @@ const server = createServer(async (request, response) => {
     }
     return;
   }
+
+  // ── Vector / embedding routes ─────────────────────────────────────────
+
+  // POST /ai/embed — return a 768-dim embedding for one text string
+  if (request.method === "POST" && pathname === "/ai/embed") {
+    try {
+      const body = await readJsonBody(request);
+      const text = String(body.text || "").trim();
+      if (!text) {
+        response.writeHead(400, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ error: "text is required" }));
+        return;
+      }
+      const embedding = await embedText(text);
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ embedding }));
+    } catch (err) {
+      console.error("[ai-sidecar] /ai/embed", err);
+      if (!response.headersSent) {
+        response.writeHead(500, { "Content-Type": "application/json" });
+      }
+      response.end(JSON.stringify({ error: formatError(err) }));
+    }
+    return;
+  }
+
+  // POST /ai/search — semantic search for a user
+  if (request.method === "POST" && pathname === "/ai/search") {
+    try {
+      const body = await readJsonBody(request);
+      const { userId, query, limit = 10, threshold = 0.45 } = body;
+      if (!userId || !query) {
+        response.writeHead(400, { "Content-Type": "application/json" });
+        response.end(
+          JSON.stringify({ error: "userId and query are required" }),
+        );
+        return;
+      }
+      const queryEmbedding = await embedText(String(query));
+      const results = await searchEmbeddings({
+        userId,
+        queryEmbedding,
+        limit: Number(limit),
+        threshold: Number(threshold),
+      });
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ results }));
+    } catch (err) {
+      console.error("[ai-sidecar] /ai/search", err);
+      if (!response.headersSent) {
+        response.writeHead(500, { "Content-Type": "application/json" });
+      }
+      response.end(JSON.stringify({ error: formatError(err) }));
+    }
+    return;
+  }
+
+  // POST /ai/index — embed and upsert a single item
+  if (request.method === "POST" && pathname === "/ai/index") {
+    try {
+      const body = await readJsonBody(request);
+      const { userId, sourceType, sourceId, content } = body;
+      if (!userId || !sourceType || !sourceId || !content) {
+        response.writeHead(400, { "Content-Type": "application/json" });
+        response.end(
+          JSON.stringify({
+            error: "userId, sourceType, sourceId, content are required",
+          }),
+        );
+        return;
+      }
+      const embedding = await embedText(String(content));
+      await upsertEmbedding({
+        userId,
+        sourceType,
+        sourceId: String(sourceId),
+        content: String(content),
+        embedding,
+      });
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ ok: true }));
+    } catch (err) {
+      console.error("[ai-sidecar] /ai/index", err);
+      if (!response.headersSent) {
+        response.writeHead(500, { "Content-Type": "application/json" });
+      }
+      response.end(JSON.stringify({ error: formatError(err) }));
+    }
+    return;
+  }
+
+  // POST /ai/index/all — bulk embed + upsert with NDJSON progress streaming
+  if (request.method === "POST" && pathname === "/ai/index/all") {
+    try {
+      const body = await readJsonBody(request);
+      const { userId, items } = body;
+      if (!userId || !Array.isArray(items) || items.length === 0) {
+        response.writeHead(400, { "Content-Type": "application/json" });
+        response.end(
+          JSON.stringify({ error: "userId and items[] are required" }),
+        );
+        return;
+      }
+
+      response.writeHead(200, {
+        "Content-Type": "application/x-ndjson",
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+      });
+
+      let done = 0;
+      const total = items.length;
+
+      for (const item of items) {
+        const { sourceType, sourceId, content } = item;
+        try {
+          const embedding = await embedText(String(content || ""));
+          await upsertEmbedding({
+            userId,
+            sourceType,
+            sourceId: String(sourceId),
+            content: String(content),
+            embedding,
+          });
+          done++;
+          response.write(
+            JSON.stringify({ done, total, sourceType, sourceId }) + "\n",
+          );
+        } catch (itemErr) {
+          response.write(
+            JSON.stringify({
+              done,
+              total,
+              sourceType,
+              sourceId,
+              error: formatError(itemErr),
+            }) + "\n",
+          );
+        }
+      }
+
+      response.write(JSON.stringify({ done: total, total, finished: true }) + "\n");
+      response.end();
+    } catch (err) {
+      console.error("[ai-sidecar] /ai/index/all", err);
+      if (!response.headersSent) {
+        response.writeHead(500, { "Content-Type": "application/json" });
+      }
+      response.end(JSON.stringify({ error: formatError(err) }));
+    }
+    return;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────
 
   if (request.method !== "POST" || pathname !== "/ai") {
     response.writeHead(404, { "Content-Type": "application/json" });
