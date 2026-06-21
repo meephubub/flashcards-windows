@@ -1,40 +1,45 @@
 import { createServer } from "node:http";
-// Note: createStudyAgent will be dynamically imported after env setup
-import { formatWorkspaceContext } from "./mastra/context.mjs";
-import { ensureDataDir, loadLocalEnv } from "./mastra/env.mjs";
+import { ensureDataDir, loadLocalEnv } from "./env.mjs";
 import {
   handlePlateAiCommand,
   pipeWebResponse,
 } from "./plate-ai-command.mjs";
+import {
+  ensureLitertServer,
+  getLitertHealth,
+  getLitertModelId,
+  stopLitertServer,
+} from "./litert-runtime.mjs";
 import { Logtail } from "@logtail/node";
 
 loadLocalEnv();
 
-// Debug log for key presence
-console.log("[ai-sidecar] Groq API key set:", !!process.env.GROQ_API_KEY);
-
 const PORT = Number(process.env.AI_SIDECAR_PORT || 8788);
-const MODEL = process.env.GROQ_MODEL || "llama-3.1-8b-instant";
-if (
-  !process.env.GROQ_API_KEY &&
-  !process.env.GROQ_KEY &&
-  !process.env.VITE_GROQ_KEY
-) {
-  console.error(
-    "[ai-sidecar] Error: No Groq API key found in environment variables.",
-  );
-  process.exit(1);
-}
+const MODEL = getLitertModelId();
+const sidecarStartedAt = Date.now();
+
 const logger = new Logtail(
   process.env.VITE_BETTERSTACK_SOURCE_TOKEN || "fallback-token",
 );
-console.log("[ai-sidecar] Groq API key set:", !!process.env.GROQ_API_KEY);
+
+console.log("[ai-sidecar] Starting local LiteRT-LM backend...");
+const litertStart = await ensureLitertServer();
+if (!litertStart.ok) {
+  console.warn(
+    "[ai-sidecar] LiteRT-LM is not ready yet:",
+    litertStart.error ?? "unknown error",
+  );
+} else {
+  console.log(
+    `[ai-sidecar] LiteRT-LM ready (${litertStart.alreadyRunning ? "external" : "spawned"})`,
+  );
+}
+
 const DEFAULT_THREAD_ID = "flashcards-default-thread";
 const DEFAULT_RESOURCE_ID = "flashcards-local-user";
 
 const dataDir = ensureDataDir();
-const { createStudyAgent } = await import("./mastra/agent.mjs");
-const { studyAgent } = createStudyAgent({ dataDir, modelId: MODEL });
+const { runStudyAgent } = await import("./agent-runner.mjs");
 
 const server = createServer(async (request, response) => {
   setCorsHeaders(response);
@@ -45,7 +50,6 @@ const server = createServer(async (request, response) => {
     return;
   }
 
-  // Parse URL for pathname and search params
   const parsedUrl = new URL(
     request.url,
     `http://${request.headers.host || "localhost"}`,
@@ -53,8 +57,19 @@ const server = createServer(async (request, response) => {
   const pathname = parsedUrl.pathname;
 
   if (pathname === "/health") {
+    const litert = await getLitertHealth();
     response.writeHead(200, { "Content-Type": "application/json" });
-    response.end(JSON.stringify({ ok: true, model: MODEL, memory: true }));
+    response.end(
+      JSON.stringify({
+        ok: litert.ok,
+        backend: "litert-lm",
+        model: MODEL,
+        port: PORT,
+        uptimeMs: Date.now() - sidecarStartedAt,
+        memory: true,
+        litert,
+      }),
+    );
     return;
   }
 
@@ -83,6 +98,19 @@ const server = createServer(async (request, response) => {
   }
 
   try {
+    const litert = await getLitertHealth();
+    if (!litert.ok) {
+      response.writeHead(503, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify({
+          error:
+            "LiteRT-LM is not ready. Install litert-lm and ensure the 2B model is imported.",
+          litert,
+        }),
+      );
+      return;
+    }
+
     const body = await readJsonBody(request);
     const prompt = String(body.prompt || "").trim();
 
@@ -98,30 +126,24 @@ const server = createServer(async (request, response) => {
       "X-Accel-Buffering": "no",
     });
 
-    const contextBlock = formatWorkspaceContext(body.context);
-    let streamError;
-    let wroteAnyChunk = false;
-    const stream = await studyAgent.stream(
-      `${contextBlock}\n\nUser request:\n${prompt}`,
-      {
+    try {
+      const result = await runStudyAgent({
+        dataDir,
+        modelId: MODEL,
         threadId: String(body.threadId || DEFAULT_THREAD_ID),
-        resourceId: String(body.resourceId || DEFAULT_RESOURCE_ID),
-        onError: ({ error }) => {
-          streamError = error;
-        },
-      },
-    );
+        context: body.context,
+        prompt,
+      });
 
-    for await (const chunk of stream.textStream) {
-      wroteAnyChunk = true;
-      response.write(chunk);
+      response.write(result.text);
+      response.end();
+    } catch (error) {
+      console.error("[ai-sidecar] Agent generation error:", error);
+      if (!response.headersSent) {
+        response.writeHead(500, { "Content-Type": "application/json" });
+      }
+      response.end(JSON.stringify({ error: formatError(error) }));
     }
-
-    if (streamError && !wroteAnyChunk) {
-      response.write(`Error: ${formatError(streamError)}`);
-    }
-
-    response.end();
   } catch (error) {
     console.error("[ai-sidecar]", error);
     logger.error(
@@ -136,8 +158,18 @@ const server = createServer(async (request, response) => {
 
 server.listen(PORT, "127.0.0.1", () => {
   console.log(
-    `[ai-sidecar] Mastra agent listening on http://127.0.0.1:${PORT}`,
+    `[ai-sidecar] Local study agent listening on http://127.0.0.1:${PORT}`,
   );
+});
+
+process.on("SIGINT", () => {
+  stopLitertServer();
+  server.close(() => process.exit(0));
+});
+
+process.on("SIGTERM", () => {
+  stopLitertServer();
+  server.close(() => process.exit(0));
 });
 
 function setCorsHeaders(response) {

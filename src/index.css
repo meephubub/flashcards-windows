@@ -406,6 +406,25 @@ button {
     line-height: 1.7;
 }
 
+.sidecar-debug-panel {
+    padding: 16px 20px 20px;
+    overflow: auto;
+    max-height: 500px;
+}
+
+.sidecar-debug-panel pre {
+    margin: 0;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.06);
+    color: rgba(15, 23, 42, 0.92);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
 .notes-explorer {
     height: 100%;
     min-height: 0;
@@ -2003,6 +2022,7 @@ button {
 }
 
 .study-view {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -2038,6 +2058,19 @@ button {
 
 .study-progress {
     margin-left: auto;
+}
+
+.study-session-timer {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(23, 23, 23, 0.55);
+    letter-spacing: 0.02em;
+}
+
+.study-header .study-progress {
+    margin-left: 0;
 }
 
 .study-stage {
@@ -2303,6 +2336,17 @@ button {
     gap: 6px;
 }
 
+.study-footer-shortcuts {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.study-footer-shortcuts > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
 .study-back-link {
     display: inline-flex;
     align-items: center;
@@ -2383,6 +2427,336 @@ button {
 
 .study-done-sub {
     font-size: 14px;
+}
+
+.study-done-remaining {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(23, 23, 23, 0.72);
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(23, 23, 23, 0.05);
+}
+
+.study-done-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.study-show-btn--secondary {
+    background: transparent;
+    color: rgba(23, 23, 23, 0.65);
+    box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.12);
+}
+
+.study-show-btn--secondary:hover {
+    background: rgba(23, 23, 23, 0.04);
+    color: #111827;
+}
+
+html:has(.study-card-editor-window),
+html:has(.study-card-editor-window) body,
+html:has(.study-card-editor-window) #root {
+    background: transparent !important;
+}
+
+.study-card-editor-window {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #ffffff;
+    color: #111827;
+    border: 1px solid rgba(23, 23, 23, 0.08);
+    border-radius: 16px;
+    box-shadow: 0 20px 58px rgba(15, 23, 42, 0.16);
+}
+
+.study-editor-titlebar {
+    height: 42px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 10px 0 18px;
+    border-bottom: 1px solid rgba(23, 23, 23, 0.07);
+    background: rgba(255, 255, 255, 0.92);
+}
+
+.study-editor-titlebar div {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.study-editor-titlebar span {
+    color: rgba(17, 24, 39, 0.78);
+    font-size: 13px;
+    font-weight: 720;
+}
+
+.study-editor-titlebar strong {
+    padding: 3px 7px;
+    border: 1px solid rgba(23, 23, 23, 0.08);
+    border-radius: 999px;
+    color: rgba(23, 23, 23, 0.46);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.study-editor-titlebar button {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: rgba(23, 23, 23, 0.42);
+}
+
+.study-editor-titlebar button:hover {
+    background: rgba(23, 23, 23, 0.05);
+    color: #111827;
+}
+
+.study-card-editor {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #ffffff;
+}
+
+.study-card-editor--window {
+    border-radius: 0 0 16px 16px;
+}
+
+.study-editor-eye {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    z-index: 2;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: rgba(23, 23, 23, 0.34);
+}
+
+.study-editor-eye:hover {
+    background: rgba(23, 23, 23, 0.04);
+    color: rgba(23, 23, 23, 0.62);
+}
+
+.study-editor-pane {
+    min-height: 146px;
+    display: flex;
+    flex-direction: column;
+    padding: 22px 30px 0;
+}
+
+.study-editor-pane--back {
+    min-height: 142px;
+    border-top: 1px solid rgba(23, 23, 23, 0.07);
+    padding-top: 21px;
+}
+
+.study-editor-pane label {
+    margin-bottom: 10px;
+    color: rgba(17, 24, 39, 0.62);
+    font-size: 12px;
+    font-weight: 750;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.study-editor-pane textarea {
+    width: 100%;
+    min-height: 58px;
+    flex: 1;
+    border: 0;
+    outline: 0;
+    resize: none;
+    background: transparent;
+    color: #111827;
+    font-family: inherit;
+    font-size: 21px;
+    font-weight: 450;
+    line-height: 1.35;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+}
+
+.study-editor-pane textarea::placeholder {
+    color: rgba(17, 24, 39, 0.62);
+}
+
+.study-editor-toolbar {
+    align-self: center;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 auto 6px;
+    padding: 4px;
+    border: 1px solid rgba(23, 23, 23, 0.08);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
+}
+
+.study-editor-toolbar button {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: rgba(23, 23, 23, 0.56);
+}
+
+.study-editor-toolbar button:hover {
+    background: rgba(23, 23, 23, 0.07);
+    color: #111827;
+    transform: translateY(-1px);
+}
+
+.study-editor-bottom {
+    min-height: 58px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 20px 12px;
+    border-top: 1px solid rgba(23, 23, 23, 0.08);
+    background: #ffffff;
+}
+
+.study-editor-tag,
+.study-editor-type,
+.study-editor-submit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border: 1px solid rgba(23, 23, 23, 0.08);
+    background: #ffffff;
+    color: rgba(23, 23, 23, 0.68);
+    transition:
+        background 120ms ease,
+        border-color 120ms ease,
+        color 120ms ease,
+        transform 120ms ease;
+}
+
+.study-editor-tag {
+    border-color: transparent;
+    font-size: 15px;
+}
+
+.study-editor-type {
+    height: 39px;
+    padding: 0 13px;
+    border-radius: 999px;
+    font-size: 18px;
+    color: #111827;
+}
+
+.study-editor-submit {
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: #111827;
+    border-color: #111827;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 750;
+}
+
+.study-editor-submit .study-editor-kbd {
+    min-width: 0;
+    height: 18px;
+    padding: 0 5px;
+    background: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 10px;
+}
+
+.study-editor-submit > span {
+    display: inline-flex;
+    gap: 3px;
+}
+
+.study-editor-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.study-editor-error {
+    max-width: 190px;
+    overflow: hidden;
+    color: #b91c1c;
+    font-size: 12px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.study-editor-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 6px;
+    background: rgba(23, 23, 23, 0.06);
+    color: rgba(23, 23, 23, 0.52);
+    font-size: 10px;
+    font-weight: 750;
+}
+
+.study-editor-tag:hover,
+.study-editor-type:hover {
+    background: rgba(23, 23, 23, 0.035);
+    color: #111827;
+}
+
+.study-editor-submit:hover {
+    background: #1f2937;
+    border-color: #1f2937;
+    transform: translateY(-1px);
+}
+
+@media (max-width: 700px) {
+    .study-editor-pane {
+        padding-left: 22px;
+        padding-right: 22px;
+    }
+
+    .study-editor-bottom {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .study-editor-actions {
+        justify-content: space-between;
+    }
 }
 
 /* ─── Moodboard hub ──────────────────────────────────────────────── */

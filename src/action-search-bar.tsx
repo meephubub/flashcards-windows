@@ -39,7 +39,13 @@ import { MoodboardPanel } from "./MoodboardPanel";
 import { StudyView, type StudyCard } from "./StudyView";
 import { ThemeSettings } from "./ThemeSettings";
 import { FocusModePanel } from "./FocusModePanel";
-import { CardProgressRow, FsrsStateJson, getNextDueDate, isCardDue } from "./lib/fsrs";
+import {
+  CardProgressRow,
+  FsrsStateJson,
+  getNextDueDate,
+  isCardDue,
+} from "./lib/fsrs";
+import { AI_SIDECAR_URL } from "../lib/ai-sidecar-url";
 import { invoke } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -97,8 +103,6 @@ function createClientLogger(): ClientLogger {
 }
 
 const clientLogger = createClientLogger();
-const AI_SIDECAR_URL =
-  import.meta.env.VITE_AI_SIDECAR_URL || "http://127.0.0.1:8788";
 const VOICEMONKEY_LIGHT_OFF_URL =
   "https://api-v2.voicemonkey.io/trigger?token=814e797e65ae46a6828e1001150bd8ac_0a30f8185cdd6014f8a9b1d0ef1b326a&device=fan-off";
 const VOICEMONKEY_LIGHT_ON_URL =
@@ -250,6 +254,7 @@ export function DecksActionSearchBar() {
   const [studyPickMode, setStudyPickMode] = useState(false);
   const [studyDeck, setStudyDeck] = useState<Deck | null>(null);
   const [studyCards, setStudyCards] = useState<StudyCard[]>([]);
+  const [studySessionKey, setStudySessionKey] = useState(0);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -276,6 +281,8 @@ export function DecksActionSearchBar() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [aiResponse, setAiResponse] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
+  const [sidecarDebugResponse, setSidecarDebugResponse] = useState("");
+  const [sidecarDebugLoading, setSidecarDebugLoading] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   // Pomodoro state
@@ -684,12 +691,20 @@ export function DecksActionSearchBar() {
       setStudyDeck(deck);
       const studyQueue = buildStudyQueue(deck);
       setStudyCards(studyQueue);
+      setStudySessionKey((k) => k + 1);
       await expandWindowLikeCalendar();
       setMode("study");
       setQuery("");
     },
     [buildStudyQueue, expandWindowLikeCalendar],
   );
+
+  const continueStudy = useCallback(() => {
+    if (!studyDeck) return;
+    const studyQueue = buildStudyQueue(studyDeck);
+    setStudyCards(studyQueue);
+    setStudySessionKey((k) => k + 1);
+  }, [buildStudyQueue, studyDeck]);
 
   const openStudyDeckPicker = useCallback(async () => {
     setStudyPickMode(true);
@@ -792,6 +807,86 @@ export function DecksActionSearchBar() {
     [session],
   );
 
+  const saveStudyCard = useCallback(
+    async (payload: { id?: string; front: string; back: string }) => {
+      if (!supabase || !session?.user?.id || !studyDeck) {
+        throw new Error("Open a deck and sign in to save cards.");
+      }
+
+      const row = {
+        deck_id: Number(studyDeck.id),
+        front: payload.front,
+        back: payload.back,
+      };
+
+      const { data, error } = payload.id
+        ? await supabase
+            .from("cards")
+            .update(row)
+            .eq("id", Number(payload.id))
+            .select("*")
+            .single()
+        : await supabase.from("cards").insert(row).select("*").single();
+
+      if (error) {
+        clientLogger.error(`Study card save error: ${error.message}`);
+        throw new Error(error.message);
+      }
+
+      const savedCard: Card = {
+        ...data,
+        id: String(data.id),
+        deck_id: String(data.deck_id),
+      };
+
+      setCards((prev) => {
+        const existing = prev.findIndex((card) => card.id === savedCard.id);
+        if (existing >= 0) {
+          const copy = [...prev];
+          copy[existing] = { ...prev[existing], ...savedCard };
+          return copy;
+        }
+        return [savedCard, ...prev];
+      });
+
+      setStudyCards((prev) => {
+        if (payload.id) {
+          return prev.map((card) =>
+            card.id === savedCard.id
+              ? {
+                  ...card,
+                  front: savedCard.front,
+                  back: savedCard.back,
+                  front_img_url: savedCard.front_img_url,
+                  back_img_url: savedCard.back_img_url,
+                }
+              : card,
+          );
+        }
+
+        return [
+          ...prev,
+          {
+            id: savedCard.id,
+            front: savedCard.front,
+            back: savedCard.back,
+            front_img_url: savedCard.front_img_url,
+            back_img_url: savedCard.back_img_url,
+          },
+        ];
+      });
+
+      return {
+        id: savedCard.id,
+        front: savedCard.front,
+        back: savedCard.back,
+        front_img_url: savedCard.front_img_url,
+        back_img_url: savedCard.back_img_url,
+      };
+    },
+    [session?.user?.id, studyDeck],
+  );
+
   useEffect(() => {
     if (mode === "palette") {
       setTimeout(() => inputRef.current?.focus(), 20);
@@ -820,6 +915,7 @@ export function DecksActionSearchBar() {
   const noteSearchMatch = query.match(/^(notes?|note):\s*/i);
   const isNoteSearch = Boolean(noteSearchMatch);
   const isAiMode = /^ai:\s*/i.test(query);
+  const isSidecarDebugMode = /^__sidecar__\s*/i.test(query);
   const isThemeMode = /^theme:\s*/i.test(query);
 
   useEffect(() => {
@@ -835,10 +931,17 @@ export function DecksActionSearchBar() {
     } else if (mode !== "palette") return;
     const contentWidth = isNoteSearch ? 900 : isDeckSearch ? 780 : 680;
     const contentHeight = isNoteSearch ? 884 : isDeckSearch ? 720 : 600;
-    const glowGutter = isAiMode ? 48 : 0;
+    const glowGutter = isAiMode || isSidecarDebugMode ? 48 : 0;
 
     animateWindowSize(contentWidth + glowGutter, contentHeight + glowGutter);
-  }, [animateWindowSize, isAiMode, isNoteSearch, isDeckSearch, mode]);
+  }, [
+    animateWindowSize,
+    isAiMode,
+    isSidecarDebugMode,
+    isNoteSearch,
+    isDeckSearch,
+    mode,
+  ]);
 
   const filteredDecks = useMemo(() => {
     if (!isDeckSearch) return [];
@@ -1253,6 +1356,55 @@ export function DecksActionSearchBar() {
     };
   }, [cards, decks, notes, tasks]);
 
+  const fetchSidecarHealth = useCallback(async () => {
+    setSidecarDebugLoading(true);
+    setSidecarDebugResponse("");
+
+    try {
+      const started = performance.now();
+      const response = await fetch(`${AI_SIDECAR_URL}/health`);
+      const fetchLatencyMs = Math.round(performance.now() - started);
+      const payload = response.ok
+        ? await response.json()
+        : { ok: false, error: await response.text() };
+
+      let tauriSpawn: { spawned: boolean; error?: string | null } | null = null;
+      try {
+        tauriSpawn = await invoke("get_sidecar_spawn_info");
+      } catch {
+        tauriSpawn = null;
+      }
+
+      setSidecarDebugResponse(
+        JSON.stringify(
+          {
+            sidecarUrl: AI_SIDECAR_URL,
+            httpStatus: response.status,
+            fetchLatencyMs,
+            tauriSpawn,
+            ...payload,
+          },
+          null,
+          2,
+        ),
+      );
+    } catch (error) {
+      setSidecarDebugResponse(
+        JSON.stringify(
+          {
+            ok: false,
+            sidecarUrl: AI_SIDECAR_URL,
+            error: error instanceof Error ? error.message : String(error),
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      setSidecarDebugLoading(false);
+    }
+  }, []);
+
   const queryMastraAgent = useCallback(
     async (prompt: string) => {
       console.log("AI query triggered with prompt:", prompt);
@@ -1593,6 +1745,11 @@ export function DecksActionSearchBar() {
   };
 
   const handleSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" && isSidecarDebugMode) {
+      void fetchSidecarHealth();
+      return;
+    }
+
     if (event.key === "Enter" && isAiMode) {
       const prompt = query.replace(/^ai:\s*/i, "").trim();
       console.log("Enter pressed in AI mode, prompt:", prompt);
@@ -1695,7 +1852,9 @@ export function DecksActionSearchBar() {
   }
 
   return (
-    <main className={`app-shell${isAiMode ? " ai-glow" : ""}${mode === "focus" ? " focus-mode-shell" : ""}`}>
+    <main
+      className={`app-shell${isAiMode ? " ai-glow" : ""}${isSidecarDebugMode ? " sidecar-debug-shell" : ""}${mode === "focus" ? " focus-mode-shell" : ""}`}
+    >
       <AnimatePresence initial={false}>
         {mode === "vocal-sep" ? (
           <motion.section
@@ -1895,12 +2054,15 @@ export function DecksActionSearchBar() {
             transition={{ duration: 0.16 }}
           >
             <StudyView
+              key={studySessionKey}
               deckName={studyDeck.name}
               cards={studyCards}
               deckMeta={studyDeckMeta}
               progressByCardId={progressByCardId}
               onSaveProgress={saveCardProgress}
+              onSaveCard={saveStudyCard}
               onExit={exitStudy}
+              onContinueStudy={continueStudy}
             />
           </motion.section>
         ) : mode === "calendar" ? (
@@ -2333,7 +2495,27 @@ export function DecksActionSearchBar() {
             </header>
 
             <section className="result-list">
-              {isAiMode ? (
+              {isSidecarDebugMode ? (
+                <>
+                  <p className="section-title">Sidecar health</p>
+                  {sidecarDebugLoading && (
+                    <div className="ai-loading">
+                      <RefreshCw size={28} className="spin" />
+                      <span>Checking sidecar...</span>
+                    </div>
+                  )}
+                  {!sidecarDebugLoading && !sidecarDebugResponse && (
+                    <p className="empty-state">
+                      Press Enter to fetch sidecar and LiteRT-LM health.
+                    </p>
+                  )}
+                  {sidecarDebugResponse && (
+                    <div className="sidecar-debug-panel">
+                      <pre>{sidecarDebugResponse}</pre>
+                    </div>
+                  )}
+                </>
+              ) : isAiMode ? (
                 <>
                   {aiLoading && (
                     <div className="ai-loading">
@@ -2392,14 +2574,6 @@ export function DecksActionSearchBar() {
                   <aside className="notes-sidebar">
                     <div className="notes-count notes-count-row">
                       <span>{filteredNotes.length} notes</span>
-                      <button
-                        type="button"
-                        className="notes-new-btn"
-                        onClick={() => void openAddNote()}
-                      >
-                        <Plus size={14} />
-                        New
-                      </button>
                     </div>
                     <div className="notes-list">
                       {filteredNotes.length === 0 ? (
@@ -2436,14 +2610,6 @@ export function DecksActionSearchBar() {
                             <span>{activeNote.category}</span>
                             <span>{activeNote.project}</span>
                           </div>
-                          <button
-                            type="button"
-                            className="notes-edit-btn"
-                            onClick={() => void openAddNote(activeNote)}
-                          >
-                            <FilePenLine size={14} />
-                            Edit
-                          </button>
                         </div>
                         <h1>{activeNote.title}</h1>
                         <div className="markdown-body">

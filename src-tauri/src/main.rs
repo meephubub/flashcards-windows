@@ -31,6 +31,14 @@ struct WindowSize {
 
 struct SidecarState(std::sync::Mutex<Option<tauri_plugin_shell::process::CommandChild>>);
 
+#[derive(Serialize, Clone, Default)]
+struct SidecarSpawnInfo {
+    spawned: bool,
+    error: Option<String>,
+}
+
+struct SidecarSpawnState(std::sync::Mutex<SidecarSpawnInfo>);
+
 struct ImageTileMeta {
     aspect: f64,
 }
@@ -155,6 +163,62 @@ async fn open_sticky_note(app: tauri::AppHandle) -> Result<(), String> {
     .skip_taskbar(false)
     .build()
     .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+fn study_card_editor_label(token: &str) -> String {
+    format!("study-card-editor-{}", token)
+}
+
+#[tauri::command]
+async fn open_study_card_editor(
+    app: tauri::AppHandle,
+    token: String,
+    mode: String,
+) -> Result<(), String> {
+    let label = study_card_editor_label(&token);
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+
+    let title = if mode == "edit" { "Edit card" } else { "Add card" };
+    let url = format!("index.html?view=study-card-editor&token={}", token);
+    let window = tauri::WebviewWindowBuilder::new(
+        &app,
+        &label,
+        tauri::WebviewUrl::App(url.into()),
+    )
+    .title(title)
+    .inner_size(675.0, 462.0)
+    .min_inner_size(520.0, 390.0)
+    .resizable(true)
+    .decorations(false)
+    .shadow(true)
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    let _ = window.center();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+async fn bounce_study_card_editor(app: tauri::AppHandle, token: String) -> Result<(), String> {
+    let label = study_card_editor_label(&token);
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("Study card editor window not found: {}", label))?;
+
+    apply_logical_size(&window, 695.0, 476.0)?;
+    let bounce_window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(130)).await;
+        let _ = apply_logical_size(&bounce_window, 675.0, 462.0);
+    });
 
     Ok(())
 }
@@ -471,12 +535,96 @@ fn load_project_dotenv() {
             std::env::set_var("VOCAL_SEP_CONFIG_PATH", val);
         }
     }
+    if std::env::var("LITERT_MODEL_ID").is_err() {
+        if let Some(val) = option_env!("LITERT_MODEL_ID") {
+            std::env::set_var("LITERT_MODEL_ID", val);
+        }
+    }
+    if std::env::var("LITERT_PORT").is_err() {
+        if let Some(val) = option_env!("LITERT_PORT") {
+            std::env::set_var("LITERT_PORT", val);
+        }
+    }
+}
+
+#[tauri::command]
+fn get_sidecar_spawn_info(state: tauri::State<SidecarSpawnState>) -> SidecarSpawnInfo {
+    state.0.lock().unwrap().clone()
+}
+
+fn spawn_ai_sidecar(app: &tauri::App, spawn_state: &SidecarSpawnState) {
+    let mut info = SidecarSpawnInfo::default();
+
+    let app_data_dir = match app.path().app_data_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            info.error = Some(format!("Failed to resolve app data dir: {error}"));
+            eprintln!("[sidecar] {}", info.error.as_deref().unwrap_or(""));
+            *spawn_state.0.lock().unwrap() = info;
+            return;
+        }
+    };
+
+    if let Err(error) = std::fs::create_dir_all(&app_data_dir) {
+        info.error = Some(format!("Failed to create app data dir: {error}"));
+        eprintln!("[sidecar] {}", info.error.as_deref().unwrap_or(""));
+        *spawn_state.0.lock().unwrap() = info;
+        return;
+    }
+
+    let app_data_str = app_data_dir.to_string_lossy().to_string();
+    let sidecar_command = match app.shell().sidecar("ai-sidecar") {
+        Ok(command) => command,
+        Err(error) => {
+            info.error = Some(format!("Failed to create sidecar command: {error}"));
+            eprintln!("[sidecar] {}", info.error.as_deref().unwrap_or(""));
+            *spawn_state.0.lock().unwrap() = info;
+            return;
+        }
+    };
+
+    let mut sidecar_command = sidecar_command.env("APP_DATA_DIR", app_data_str);
+    for key in &[
+        "VITE_BETTERSTACK_SOURCE_TOKEN",
+        "VITE_BETTERSTACK_SOURCE_ID",
+        "VITE_SUPABASE_URL",
+        "VITE_SUPABASE_ANON_KEY",
+        "LITERT_MODEL_ID",
+        "LITERT_PORT",
+        "LITERT_HOST",
+        "LITERT_CLI",
+        "LITERT_HF_REPO",
+        "LITERT_MODEL_FILE",
+        "LITERT_REGISTRY_NAME",
+        "LITERT_EDITOR_MODEL",
+        "AI_SIDECAR_PORT",
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            sidecar_command = sidecar_command.env(key, val);
+        }
+    }
+
+    match sidecar_command.spawn() {
+        Ok((_rx, child)) => {
+            info.spawned = true;
+            let state = app.state::<SidecarState>();
+            *state.0.lock().unwrap() = Some(child);
+            eprintln!("[sidecar] ai-sidecar started");
+        }
+        Err(error) => {
+            info.error = Some(format!("Failed to spawn ai-sidecar: {error}"));
+            eprintln!("[sidecar] {}", info.error.as_deref().unwrap_or(""));
+        }
+    }
+
+    *spawn_state.0.lock().unwrap() = info;
 }
 
 fn main() {
     load_project_dotenv();
     tauri::Builder::default()
         .manage(SidecarState(std::sync::Mutex::new(None)))
+        .manage(SidecarSpawnState(std::sync::Mutex::new(SidecarSpawnInfo::default())))
         .manage(MoodboardImageState::default())
         .manage(focus_mode::FocusModeState::default())
         .manage(vocal_sep::VocalSepState::default())
@@ -584,33 +732,13 @@ fn main() {
             // F12 / devtools: already enabled via "devtools": true in tauri.conf.json.
             // Use right-click → Inspect or Ctrl+Shift+I inside the webview.
 
-            if let Ok(app_data_dir) = app.path().app_data_dir() {
-                let _ = std::fs::create_dir_all(&app_data_dir);
-                let app_data_str = app_data_dir.to_string_lossy().to_string();
-
-                if let Ok(sidecar_command) = app.shell().sidecar("ai-sidecar") {
-                    let mut sidecar_command = sidecar_command.env("APP_DATA_DIR", app_data_str.clone());
-                    
-                    // Explicitly pass critical environment variables to the sidecar process command
-                    for key in &[
-                        "GROQ_API_KEY",
-                        "VITE_GROQ_KEY",
-                        "VITE_BETTERSTACK_SOURCE_TOKEN",
-                        "VITE_BETTERSTACK_SOURCE_ID",
-                        "GROQ_MODEL",
-                        "VITE_SUPABASE_URL",
-                        "VITE_SUPABASE_ANON_KEY",
-                    ] {
-                        if let Ok(val) = std::env::var(key) {
-                            sidecar_command = sidecar_command.env(key, val);
-                        }
-                    }
-
-                    if let Ok((_rx, child)) = sidecar_command.spawn() {
-                        let state = app.state::<SidecarState>();
-                        *state.0.lock().unwrap() = Some(child);
-                    }
-                }
+            if cfg!(debug_assertions) {
+                eprintln!(
+                    "[sidecar] Dev mode: ai-sidecar is started by beforeDevCommand (bun server/ai-sidecar.mjs)"
+                );
+            } else {
+                let spawn_state = app.state::<SidecarSpawnState>();
+                spawn_ai_sidecar(app, &spawn_state);
             }
 
             Ok(())
@@ -620,6 +748,8 @@ fn main() {
             get_expanded_window_size,
             hide_to_tray,
             open_sticky_note,
+            open_study_card_editor,
+            bounce_study_card_editor,
             open_moodboard_tile,
             init_moodboard_image_tile,
             fetch_link_preview,
@@ -627,6 +757,7 @@ fn main() {
             open_devtools,
             close_moodboard_tile,
             close_all_moodboard_tiles,
+            get_sidecar_spawn_info,
             focus_mode::focus_get_status,
             focus_mode::focus_set_apps,
             focus_mode::focus_add_app,

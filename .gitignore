@@ -12,3 +12,4 @@ src-tauri/runtime
 src-tauri/target
 .venv
 models
+gemma-4-E2B-it.litertlm

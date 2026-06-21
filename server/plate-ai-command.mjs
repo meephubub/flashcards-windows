@@ -1,21 +1,13 @@
-import { createGroq } from "@ai-sdk/groq";
 import {
   convertToModelMessages,
   createUIMessageStream,
   createUIMessageStreamResponse,
   streamText,
 } from "ai";
+import { createLocalModel } from "./agent-runner.mjs";
+import { getLitertModelId } from "./litert-runtime.mjs";
 
-const EDITOR_MODEL =
-  process.env.GROQ_EDITOR_MODEL || "openai/gpt-oss-120b";
-
-function groqApiKey() {
-  return (
-    process.env.GROQ_API_KEY ||
-    process.env.GROQ_KEY ||
-    process.env.VITE_GROQ_KEY
-  );
-}
+const EDITOR_MODEL = process.env.LITERT_EDITOR_MODEL || getLitertModelId();
 
 function getLastUserText(messages) {
   const last = messages?.at(-1);
@@ -103,8 +95,6 @@ export async function handlePlateAiCommand(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : [];
   const ctx = body?.ctx && typeof body.ctx === "object" ? body.ctx : {};
   const toolName = ctx.toolName || "generate";
-
-  const groq = createGroq({ apiKey: groqApiKey() });
   const { system, prompt } = buildPrompt({ toolName, messages, ctx });
 
   const stream = createUIMessageStream({
@@ -116,7 +106,7 @@ export async function handlePlateAiCommand(body) {
 
       const modelMessages = await convertToModelMessages(messages);
       const result = streamText({
-        model: groq(EDITOR_MODEL),
+        model: createLocalModel(EDITOR_MODEL),
         system,
         temperature: 0.35,
         messages:

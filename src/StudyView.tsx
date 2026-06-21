@@ -1,5 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { emit, listen } from "@tauri-apps/api/event";
 import {
   KeyboardEvent as ReactKeyboardEvent,
   useCallback,
@@ -34,6 +36,18 @@ type StudyDeckMeta = {
   nextDue: Date | null;
 };
 
+const STUDY_SESSION_MINUTES = 25;
+
+type StudyCardEditorPayload = {
+  id?: string;
+  front: string;
+  back: string;
+};
+
+type StudyCardEditorSubmitPayload = StudyCardEditorPayload & {
+  token: string;
+};
+
 type StudyViewProps = {
   deckName: string;
   cards: StudyCard[];
@@ -44,7 +58,9 @@ type StudyViewProps = {
     fsrsState: ReturnType<typeof fsrsCardToState>,
     dueDate: string,
   ) => Promise<void>;
+  onSaveCard?: (payload: StudyCardEditorPayload) => Promise<StudyCard | void>;
   onExit: () => void;
+  onContinueStudy?: () => void;
 };
 
 function Kbd({ children }: { children: React.ReactNode }) {
@@ -61,19 +77,38 @@ function MarkdownContent({ children }: { children: string }) {
   );
 }
 
+function formatSessionTime(seconds: number) {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+type CardEditorMode = "add" | "edit";
+
 export function StudyView({
   deckName,
   cards,
   deckMeta,
   progressByCardId,
   onSaveProgress,
+  onSaveCard,
   onExit,
+  onContinueStudy,
 }: StudyViewProps) {
   const [phase, setPhase] = useState<"main" | "review" | "done">("main");
+  const [endReason, setEndReason] = useState<"complete" | "time">("complete");
   const [reviewQueue, setReviewQueue] = useState<StudyCard[]>([]);
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [goodFlash, setGoodFlash] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(STUDY_SESSION_MINUTES * 60);
+  const [cardsRemainingAtEnd, setCardsRemainingAtEnd] = useState(0);
+  const sessionSnapshotRef = useRef({
+    phase: "main" as "main" | "review" | "done",
+    index: 0,
+    reviewQueue: [] as StudyCard[],
+    cards: [] as StudyCard[],
+  });
 
   const [fsrsByCard, setFsrsByCard] = useState(() => {
     const map = new Map<string, FsrsCard>();
@@ -91,16 +126,44 @@ export function StudyView({
   const activeQueue = phase === "review" ? reviewQueue : cards;
   const currentCard = activeQueue[index] ?? null;
 
+  sessionSnapshotRef.current = { phase, index, reviewQueue, cards };
+
   const intervals = useMemo(() => {
     if (!currentCard) return { again: "—", good: "—" };
     const fsrsCard = fsrsByCard.get(currentCard.id) ?? progressToFsrsCard(null);
     return previewIntervals(fsrsCard);
   }, [currentCard, fsrsByCard]);
 
-  const finishSession = useCallback(() => {
-    setPhase("done");
-    setRevealed(false);
-  }, []);
+  const finishSession = useCallback(
+    (reason: "complete" | "time" = "complete") => {
+      setEndReason(reason);
+      setPhase("done");
+      setRevealed(false);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (phase === "done" || cards.length === 0) return;
+
+    const interval = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          const snapshot = sessionSnapshotRef.current;
+          const remaining =
+            snapshot.phase === "review"
+              ? snapshot.reviewQueue.length - snapshot.index
+              : snapshot.cards.length - snapshot.index;
+          setCardsRemainingAtEnd(Math.max(0, remaining));
+          finishSession("time");
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [cards.length, finishSession, phase]);
 
   const advanceAfterRating = useCallback(
     (rating: Rating.Again | Rating.Good, mistakes: StudyCard[]) => {
@@ -189,6 +252,90 @@ export function StudyView({
 
   const reveal = useCallback(() => setRevealed(true), []);
 
+  const openEditor = useCallback(
+    async (mode: CardEditorMode) => {
+      if (!onSaveCard) return;
+      const card = mode === "edit" ? currentCard : null;
+      if (mode === "edit" && !card) return;
+
+      const token =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const payload = {
+        token,
+        mode,
+        id: card?.id,
+        front: card?.front ?? "",
+        back: card?.back ?? "",
+      };
+      window.localStorage.setItem(
+        `study-card-editor:${token}`,
+        JSON.stringify(payload),
+      );
+
+      await invoke("open_study_card_editor", { token, mode });
+    },
+    [currentCard, onSaveCard],
+  );
+
+  useEffect(() => {
+    if (!onSaveCard) return;
+    let unlisten: (() => void) | undefined;
+    listen<StudyCardEditorSubmitPayload>(
+      "study-card-editor-submit",
+      async (event) => {
+        const { token, ...payload } = event.payload;
+        const front = payload.front.trim();
+        const back = payload.back.trim();
+        if (!front || !back) {
+          await emit("study-card-editor-result", {
+            token,
+            ok: false,
+            error: "Front and back are required.",
+          });
+          return;
+        }
+
+        try {
+          await onSaveCard({ ...payload, front, back });
+          await emit("study-card-editor-result", { token, ok: true });
+        } catch (error) {
+          await emit("study-card-editor-result", {
+            token,
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    ).then((dispose) => {
+      unlisten = dispose;
+    });
+
+    return () => {
+      unlisten?.();
+    };
+  }, [onSaveCard]);
+
+  const handleEditorShortcut = useCallback(
+    (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        void openEditor("add");
+        return true;
+      }
+
+      if (event.ctrlKey && event.key.toLowerCase() === "e") {
+        event.preventDefault();
+        void openEditor("edit");
+        return true;
+      }
+
+      return false;
+    },
+    [openEditor],
+  );
+
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -196,6 +343,8 @@ export function StudyView({
         onExit();
         return;
       }
+
+      if (handleEditorShortcut(event)) return;
 
       if (phase === "done" || cards.length === 0 || !currentCard) return;
 
@@ -221,6 +370,7 @@ export function StudyView({
   }, [
     cards.length,
     currentCard,
+    handleEditorShortcut,
     onExit,
     persistRating,
     phase,
@@ -279,14 +429,44 @@ export function StudyView({
   }
 
   if (phase === "done") {
+    const timedBreak = endReason === "time";
+    const canContinue = timedBreak && Boolean(onContinueStudy);
+
     return (
       <div className="study-view study-view--done" onKeyDown={handleStudyKey}>
         <div className="study-done">
-          <p className="study-done-title">Session complete</p>
-          <p className="study-done-sub">{deckName}</p>
-          <button type="button" className="study-show-btn" onClick={onExit}>
-            Done
-          </button>
+          <p className="study-done-title">
+            {timedBreak ? "Time for a break" : "Session complete"}
+          </p>
+          <p className="study-done-sub">
+            {timedBreak
+              ? `${STUDY_SESSION_MINUTES}-minute session finished · ${deckName}`
+              : deckName}
+          </p>
+          {timedBreak && cardsRemainingAtEnd > 0 && (
+            <p className="study-done-remaining">
+              {cardsRemainingAtEnd} card{cardsRemainingAtEnd === 1 ? "" : "s"}{" "}
+              left for next session
+            </p>
+          )}
+          <div className="study-done-actions">
+            {canContinue && (
+              <button
+                type="button"
+                className="study-show-btn"
+                onClick={onContinueStudy}
+              >
+                Study another {STUDY_SESSION_MINUTES} min
+              </button>
+            )}
+            <button
+              type="button"
+              className={`study-show-btn${canContinue ? " study-show-btn--secondary" : ""}`}
+              onClick={onExit}
+            >
+              {timedBreak ? "Take a break" : "Done"}
+            </button>
+          </div>
         </div>
         <footer className="study-footer">
           <Kbd>esc</Kbd>
@@ -303,6 +483,9 @@ export function StudyView({
         {phase === "review" && (
           <span className="study-phase-badge">Review</span>
         )}
+        <span className="study-session-timer">
+          {formatSessionTime(secondsLeft)}
+        </span>
         <span className="study-progress">{progressLabel}</span>
       </header>
 
@@ -442,7 +625,8 @@ export function StudyView({
           <ArrowLeft size={14} />
           Exit
         </button>
-        <div>
+        <div className="study-footer-shortcuts">
+          {onSaveCard && <></>}
           <Kbd>esc</Kbd>
           <span>Exit</span>
         </div>
