@@ -624,6 +624,28 @@ export function DecksActionSearchBar() {
     [expandWindowLikeCalendar],
   );
 
+  // Fire-and-forget: embed and upsert a single item whenever it is saved.
+  // Runs silently in the background — errors are swallowed on purpose so
+  // they never interrupt the normal save flow.
+  const indexItem = useCallback(
+    (sourceType: "note" | "card", sourceId: string, content: string) => {
+      if (!session?.user?.id || !content.trim()) return;
+      fetch(`${AI_SIDECAR_URL}/ai/index`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: session.user.id,
+          sourceType,
+          sourceId,
+          content,
+        }),
+      }).catch(() => {
+        // non-critical, ignore
+      });
+    },
+    [session],
+  );
+
   const saveNote = useCallback(
     async (payload: NoteEditorPayload) => {
       if (!supabase || !session?.user?.id) {
@@ -1377,32 +1399,6 @@ export function DecksActionSearchBar() {
       userId: session?.user?.id ?? null,
     };
   }, [cards, decks, notes, tasks, session]);
-
-  // Fire-and-forget: embed and upsert a single item whenever it is saved.
-  // Runs silently in the background — errors are swallowed on purpose so
-  // they never interrupt the normal save flow.
-  const indexItem = useCallback(
-    (
-      sourceType: "note" | "card",
-      sourceId: string,
-      content: string,
-    ) => {
-      if (!session?.user?.id || !content.trim()) return;
-      fetch(`${AI_SIDECAR_URL}/ai/index`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: session.user.id,
-          sourceType,
-          sourceId,
-          content,
-        }),
-      }).catch(() => {
-        // non-critical, ignore
-      });
-    },
-    [session],
-  );
 
   const fetchSidecarHealth = useCallback(async () => {
     setSidecarDebugLoading(true);
