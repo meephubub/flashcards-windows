@@ -46,6 +46,7 @@ import {
   isCardDue,
 } from "./lib/fsrs";
 import { AI_SIDECAR_URL } from "../lib/ai-sidecar-url";
+import { SemanticSearchPanel } from "./SemanticSearchPanel";
 import { invoke } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -623,6 +624,28 @@ export function DecksActionSearchBar() {
     [expandWindowLikeCalendar],
   );
 
+  // Fire-and-forget: embed and upsert a single item whenever it is saved.
+  // Runs silently in the background — errors are swallowed on purpose so
+  // they never interrupt the normal save flow.
+  const indexItem = useCallback(
+    (sourceType: "note" | "card", sourceId: string, content: string) => {
+      if (!session?.user?.id || !content.trim()) return;
+      fetch(`${AI_SIDECAR_URL}/ai/index`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: session.user.id,
+          sourceType,
+          sourceId,
+          content,
+        }),
+      }).catch(() => {
+        // non-critical, ignore
+      });
+    },
+    [session],
+  );
+
   const saveNote = useCallback(
     async (payload: NoteEditorPayload) => {
       if (!supabase || !session?.user?.id) {
@@ -655,9 +678,20 @@ export function DecksActionSearchBar() {
       }
 
       await refreshWorkspace();
-      return data?.id ?? payload.id;
+
+      // Kick off background embedding after the note is saved.
+      const savedId = data?.id ?? payload.id;
+      if (savedId) {
+        indexItem(
+          "note",
+          String(savedId),
+          [payload.title, payload.content].filter(Boolean).join("\n"),
+        );
+      }
+
+      return savedId;
     },
-    [refreshWorkspace, session],
+    [refreshWorkspace, session, indexItem],
   );
 
   const openCalendar = useCallback(async () => {
@@ -876,6 +910,13 @@ export function DecksActionSearchBar() {
         ];
       });
 
+      // Background embedding for the saved card.
+      indexItem(
+        "card",
+        String(savedCard.id),
+        [savedCard.front, savedCard.back].filter(Boolean).join("\n"),
+      );
+
       return {
         id: savedCard.id,
         front: savedCard.front,
@@ -884,7 +925,7 @@ export function DecksActionSearchBar() {
         back_img_url: savedCard.back_img_url,
       };
     },
-    [session?.user?.id, studyDeck],
+    [session?.user?.id, studyDeck, indexItem],
   );
 
   useEffect(() => {
@@ -917,6 +958,7 @@ export function DecksActionSearchBar() {
   const isAiMode = /^ai:\s*/i.test(query);
   const isSidecarDebugMode = /^__sidecar__\s*/i.test(query);
   const isThemeMode = /^theme:\s*/i.test(query);
+  const isSemanticSearch = /^search:\s*/i.test(query);
 
   useEffect(() => {
     if (mode === "theme") {
@@ -929,8 +971,8 @@ export function DecksActionSearchBar() {
       // Size handled in openFocusMode
       return;
     } else if (mode !== "palette") return;
-    const contentWidth = isNoteSearch ? 900 : isDeckSearch ? 780 : 680;
-    const contentHeight = isNoteSearch ? 884 : isDeckSearch ? 720 : 600;
+    const contentWidth = isNoteSearch ? 900 : isDeckSearch ? 780 : isSemanticSearch ? 700 : 680;
+    const contentHeight = isNoteSearch ? 884 : isDeckSearch ? 720 : isSemanticSearch ? 640 : 600;
     const glowGutter = isAiMode || isSidecarDebugMode ? 48 : 0;
 
     animateWindowSize(contentWidth + glowGutter, contentHeight + glowGutter);
@@ -940,6 +982,7 @@ export function DecksActionSearchBar() {
     isSidecarDebugMode,
     isNoteSearch,
     isDeckSearch,
+    isSemanticSearch,
     mode,
   ]);
 
@@ -1353,8 +1396,9 @@ export function DecksActionSearchBar() {
       cards: cardSummaries,
       notes: noteSummaries,
       tasks: taskSummaries,
+      userId: session?.user?.id ?? null,
     };
-  }, [cards, decks, notes, tasks]);
+  }, [cards, decks, notes, tasks, session]);
 
   const fetchSidecarHealth = useCallback(async () => {
     setSidecarDebugLoading(true);
@@ -1654,11 +1698,18 @@ export function DecksActionSearchBar() {
         icon: <Palette size={16} />,
         run: openTheme,
       },
+      {
+        id: "semantic-search",
+        label: "Semantic Search",
+        section: "GO TO",
+        icon: <Search size={16} />,
+        run: () => setQuery("search:"),
+      },
     ];
 
     const normalizedQuery = query.trim().toLowerCase();
     if (!normalizedQuery) return items;
-    if (/^(ai|tag|theme):/i.test(query)) return [];
+    if (/^(ai|tag|theme|search):/i.test(query)) return [];
     return items.filter((item) =>
       item.label.toLowerCase().includes(normalizedQuery),
     );
@@ -2491,6 +2542,12 @@ export function DecksActionSearchBar() {
               <button className="token-button" onClick={() => setQuery("tag:")}>
                 tag:
               </button>
+              <button
+                className="token-button"
+                onClick={() => setQuery("search:")}
+              >
+                search:
+              </button>
               <Kbd>esc</Kbd>
             </header>
 
@@ -2515,6 +2572,15 @@ export function DecksActionSearchBar() {
                     </div>
                   )}
                 </>
+              ) : isSemanticSearch ? (
+                <SemanticSearchPanel
+                  query={query.replace(/^search:\s*/i, "").trim()}
+                  userId={session?.user?.id ?? ""}
+                  sidecarUrl={AI_SIDECAR_URL}
+                  notes={notes}
+                  cards={cards}
+                  decks={decks}
+                />
               ) : isAiMode ? (
                 <>
                   {aiLoading && (
